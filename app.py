@@ -190,21 +190,16 @@ for i,step in enumerate(STEPS):
         new_details[step]={'date':dt.strip(),'note':n.strip()}
         if i<5 and not (i==0 and new_entry==ENTRY_TYPES[1]):
             st.caption(ACTIONS[i]+' · termín se eviduje, rezervace se nevytváří automaticky.')
-            try:
-                planned_valid=bool(dt.strip() and date.fromisoformat(dt.strip()))
-            except ValueError: planned_valid=False
-            def mark_planned(widget_key): st.session_state[widget_key]='Naplánováno'
-            st.button('Evidovat plánovaný termín',key=f'{rev}plan{i}',disabled=not planned_valid,on_click=mark_planned,args=(f'{rev}s{i}',))
             st.text_area('Návrh zprávy pacientovi (zkopírujte do Medevio)',value=MESSAGE[i].format(date=message_date(dt)),key=f'{rev}msg{i}-{dt}',height=92)
         if live:
             st.link_button('Otevřít požadavek v Medevio',f'https://my.medevio.dev/{slug}/klinika/pacienti?pozadavek={selected}')
 st.markdown('#### Další plán péče')
 new_next=st.text_input('Další krok stanovený lékařem',next_step,key=rev+'next',max_chars=250)
-new_due=optional_date('Termín další kontroly (volitelně)',due,key=rev+'due')
+new_due=optional_date('Termín další kontroly (pokud není uveden v kroku 5)',due,key=rev+'due')
 new_note=st.text_area('Souhrnná poznámka',note,key=rev+'note',max_chars=500)
 new_note=' '.join(new_note.splitlines()).strip()
 with overview:
-    done,total=completion(updated); actual_due=new_due.strip() or new_details[STEPS[4]]['date']; text,category,color=attention(updated,actual_due,new_next,today())
+    done,total=completion(updated); actual_due=new_details[STEPS[4]]['date'] or new_due.strip(); text,category,color=attention(updated,new_due,new_next,today(),new_details)
     a,b=st.columns(2);a.caption('Vyžaduje pozornost');a.markdown(f'<span style="color:{color};font-weight:600">{escape(text)}</span>',unsafe_allow_html=True);b.caption('Plánovaná kontrola');b.write(actual_due or '—')
     st.markdown(f'#### Kompletace péče · {done}/{total}');st.markdown(timeline(updated),unsafe_allow_html=True)
     st.markdown(legend(),unsafe_allow_html=True)

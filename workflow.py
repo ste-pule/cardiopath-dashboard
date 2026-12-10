@@ -23,10 +23,28 @@ def load_details(record):
             out[s][k]=v if v!='—' else ''
     return out
 
-def attention(state,due,next_step,today):
-    try:overdue=bool(due and date.fromisoformat(due)<today and state[STEPS[4]] not in ('Dokončeno','Není indikováno'))
-    except ValueError:overdue=False
-    if overdue:return 'Kontrola po termínu – '+due,'overdue','#AF6262'
+def overdue_steps(state, due, details, today):
+    """Use each step's date; the overall follow-up date is a fallback for step 5."""
+    missed = []
+    for i, step in enumerate(STEPS):
+        if state[step] in ('Dokončeno', 'Není indikováno'):
+            continue
+        raw = (details.get(step, {}).get('date', '') or (due if i == 4 else '') or '').strip()
+        try:
+            planned = date.fromisoformat(raw)
+        except ValueError:
+            continue
+        if planned < today:
+            missed.append((planned, i))
+    return sorted(missed)
+
+def attention(state, due, next_step, today, details=None):
+    missed = overdue_steps(state, due, details or {}, today)
+    if missed:
+        day, i = missed[0]
+        label = 'Kontrola' if i == 4 else LABELS[i]
+        extra = f' (+{len(missed)-1} další)' if len(missed) > 1 else ''
+        return f'{label} po termínu – {day.day}. {day.month}. {day.year}{extra}', 'overdue', '#AF6262'
     done,total=completion(state)
     if done==total:return next_step or 'Plán další péče stanoven','complete','#548572'
     if next_step:return next_step,'waiting','#97713B'
@@ -35,7 +53,8 @@ def attention(state,due,next_step,today):
         if state[s]=='Nezahájeno':return 'Chybí: '+label,'waiting','#97713B'
     return 'Zkontrolovat další postup','waiting','#97713B'
 def summarize(record,today):
-    state,nxt,due,note=load_state(record);due=due or load_details(record)[STEPS[4]]['date'];text,cat,color=attention(state,due,nxt,today);done,total=completion(state)
+    state,nxt,due,note=load_state(record)
+    text,cat,color=attention(state,due,nxt,today,load_details(record));done,total=completion(state)
     return dict(state=state,attention=text,category=cat,color=color,done=done,total=total,label={'waiting':'Čeká na vyšetření','overdue':'Po termínu','complete':'Kompletní'}[cat])
 def timeline(state,mini=False):
     statuses=[state[s] for s in STEPS];r=7 if mini else 15;start=11 if mini else 30;step=24.6 if mini else 60;y=11 if mini else 23;w=145 if mini else 360;h=23 if mini else 74
@@ -59,7 +78,7 @@ def legend():
     return '<div class="cp-legend">'+''.join(f'<span><i style="background:{COLORS[s]}"></i>{escape(s)}</span>' for s in ('Dokončeno','Naplánováno','Nezahájeno','Není indikováno'))+'</div>'
 
 def metric_cards(values):
-    labels=('Pacienti v péči','Kompletní péče','Čekají na vyšetření','Kontroly po termínu')
+    labels=('Pacienti v péči','Kompletní péče','Čekají na vyšetření','Pacienti po termínu')
     colors=('#35394B','#548572','#97713B','#AF6262')
     paths=('<circle cx="9" cy="8" r="3"/><path d="M3 19v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5"/>','<rect x="5" y="4" width="14" height="17" rx="2"/><path d="m9 12 2 2 4-5"/>','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4m-5 5v4l3 1"/>','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4m-8 7 6 5m0-5-6 5"/>')
     return '<div class="cp-kpis">'+''.join(f'<div class="cp-kpi" style="--accent:{c}"><div>{label}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></div><strong>{int(value)}</strong></div>' for label,c,icon,value in zip(labels,colors,paths,values))+'</div>'
