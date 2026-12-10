@@ -9,7 +9,8 @@ MESSAGE=('Dobrý den, navrhujeme vstupní vyšetření dne {date}. Prosíme o po
 COLORS={'Dokončeno':'#679B87','Naplánováno':'#D8BA88','Nezahájeno':'#DDE2EB','Není indikováno':'#B7BEC9'}
 def add_details(snapshot, details):
     def clean(x):return escape(str(x or '—').replace('\n',' ').replace('\r',' ').strip())
-    lines=''.join(f'<p>CP{i} termín: {clean(details[s]["date"])}</p><p>CP{i} poznámka: {clean(details[s]["note"])}</p>' for i,s in enumerate(STEPS))
+    lines=''.join(f'<p>{escape(s)} – termín: {clean(details[s]["date"])}</p>' if details[s]['date'] else '' for s in STEPS)
+    lines+=''.join(f'<p>{escape(s)} – poznámka: {clean(details[s]["note"])}</p>' if details[s]['note'] else '' for s in STEPS)
     return snapshot.replace('<p>'+END+'</p>',lines+'<p>'+END+'</p>')
 def load_details(record):
     text=BeautifulSoup(record or '', 'html.parser').get_text('\n',strip=True)
@@ -18,7 +19,7 @@ def load_details(record):
     for i,s in enumerate(STEPS):
         out[s]={}
         for k,label in [('date','termín'),('note','poznámka')]:
-            m=re.search(rf'^CP{i} {label}:\s*([^\n]+)',part,re.M);v=m.group(1).strip() if m else ''
+            m=re.search(rf'^(?:{re.escape(s)} – {label}|CP{i} {label}):[ \t]*([^\n]+)',part,re.M);v=m.group(1).strip() if m else ''
             out[s][k]=v if v!='—' else ''
     return out
 
@@ -34,7 +35,7 @@ def attention(state,due,next_step,today):
         if state[s]=='Nezahájeno':return 'Chybí: '+label,'waiting','#97713B'
     return 'Zkontrolovat další postup','waiting','#97713B'
 def summarize(record,today):
-    state,nxt,due,note=load_state(record);text,cat,color=attention(state,due,nxt,today);done,total=completion(state)
+    state,nxt,due,note=load_state(record);due=due or load_details(record)[STEPS[4]]['date'];text,cat,color=attention(state,due,nxt,today);done,total=completion(state)
     return dict(state=state,attention=text,category=cat,color=color,done=done,total=total,label={'waiting':'Čeká na vyšetření','overdue':'Po termínu','complete':'Kompletní'}[cat])
 def timeline(state,mini=False):
     statuses=[state[s] for s in STEPS];r=7 if mini else 15;start=11 if mini else 30;step=24.6 if mini else 60;y=11 if mini else 23;w=145 if mini else 360;h=23 if mini else 74
@@ -52,3 +53,13 @@ def timeline(state,mini=False):
             for j,label in enumerate([('Vstupní','podklad'),('Holter /','EKG'),('Krevní','testy'),('Echo',''),('Kontrola',''),('Plán péče','')][i]):
                 parts.append(f'<text x="{x}" y="{54+j*12}" font-size="9.5" text-anchor="middle" fill="#454A5D">{label}</text>')
     return ''.join(parts)+'</svg></div>'
+
+
+def legend():
+    return '<div class="cp-legend">'+''.join(f'<span><i style="background:{COLORS[s]}"></i>{escape(s)}</span>' for s in ('Dokončeno','Naplánováno','Nezahájeno','Není indikováno'))+'</div>'
+
+def metric_cards(values):
+    labels=('Pacienti v péči','Kompletní péče','Čekají na vyšetření','Kontroly po termínu')
+    colors=('#35394B','#548572','#97713B','#AF6262')
+    paths=('<circle cx="9" cy="8" r="3"/><path d="M3 19v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5"/>','<rect x="5" y="4" width="14" height="17" rx="2"/><path d="m9 12 2 2 4-5"/>','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4m-5 5v4l3 1"/>','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4m-8 7 6 5m0-5-6 5"/>')
+    return '<div class="cp-kpis">'+''.join(f'<div class="cp-kpi" style="--accent:{c}"><div>{label}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></div><strong>{int(value)}</strong></div>' for label,c,icon,value in zip(labels,colors,paths,values))+'</div>'

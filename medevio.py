@@ -63,6 +63,25 @@ class Medevio:
             raise APIError('Neočekávaný formát detailu požadavku.')
         return data
 
+    def attach_pdf(self, rid, content, description):
+        if not content.startswith(b'%PDF-') or len(content)>10*1024*1024:
+            raise APIError('Vyberte platný PDF soubor do 10 MB.')
+        path='/patientRequests/'+quote(rid,safe='')+'/attachments'
+        link=self.call('POST',path+'/upload-link',{'contentType':'application/pdf'})
+        if not isinstance(link,dict) or not isinstance(link.get('url'),str) or not link.get('fileHash'):
+            raise APIError('API nevrátilo platný odkaz pro nahrání přílohy.')
+        parsed=urlsplit(link['url'])
+        if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:
+            raise APIError('Neplatný HTTPS odkaz pro nahrání přílohy.')
+        try:
+            # Presigned storage URL: never forward the Medevio Authorization header.
+            res=requests.put(link['url'],data=content,headers={'Content-Type':'application/pdf'},timeout=30,allow_redirects=False)
+        except requests.RequestException:
+            raise APIError('Nahrání PDF se nezdařilo.') from None
+        if not res.ok or res.is_redirect:
+            raise APIError('Úložiště odmítlo PDF (HTTP '+str(res.status_code)+').')
+        return self.call('POST',path,{'fileHash':link['fileHash'],'contentType':'application/pdf','description':description[:250],'visibleToPatient':False})
+
     def save_record(self, rid, old, updated, visible):
         # A PUT replaces the whole record: protect against a stale edit.
         current = self.get_request(rid)
