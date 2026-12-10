@@ -6,7 +6,8 @@ from html import escape
 import streamlit as st
 from medevio import (Medevio, APIError, STEPS, STATUSES, ENTRY_TYPES, request_id, record_fields,
                      patient_name, load_state, load_entry, build_snapshot, completion)
-from workflow import load_details, add_details, attention, summarize, timeline, LABELS, ACTIONS, MESSAGE
+from workflow import load_details, add_details, attention, summarize, timeline, legend, metric_cards, LABELS, ACTIONS, MESSAGE
+from pdf_summary import summary_pdf
 
 st.set_page_config(page_title='CardioPath Dashboard', page_icon='🫀', layout='wide')
 st.markdown('''<style>
@@ -21,7 +22,9 @@ st.markdown('''<style>
 .cp-next{font-size:14px;font-weight:550;margin-bottom:6px;}
 .cp-track{max-width:690px;margin:8px 0 12px;}.cp-mini{max-width:200px;margin:4px 0;}
 .cp-track svg,.cp-mini svg{display:block;width:100%;height:auto;}
-.cp-legend{font-size:12px;color:#73788b;margin:10px 0 18px;}
+.cp-legend{display:flex;gap:15px;flex-wrap:wrap;font-size:12px;color:#73788b;margin:10px 0 18px;}.cp-legend span{display:inline-flex;align-items:center;gap:5px}.cp-legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.cp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:6px 0 18px}.cp-kpi{border:1px solid #dfe3ec;border-radius:10px;padding:14px;background:white}.cp-kpi>div{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#53586c;font-size:13px}.cp-kpi svg{width:22px;height:22px;color:var(--accent);flex-shrink:0}.cp-kpi strong{display:block;color:var(--accent);font-size:30px;font-weight:600;margin-top:8px}.cp-patient{font-size:17px}.cp-diagnosis{font-size:13px}.stRadio label[data-baseweb="radio"]:has(input:checked)>div:first-child{background-color:#424eac;border-color:#424eac}.stCheckbox label[data-baseweb="checkbox"]:has(input:checked)>div:first-child{background-color:#424eac;border-color:#424eac}
+@media(max-width:700px){.cp-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}}
 </style>''', unsafe_allow_html=True)
 
 def setting(key, default=''):
@@ -30,6 +33,30 @@ def setting(key, default=''):
 
 def today(): return datetime.now(ZoneInfo('Europe/Prague')).date()
 def stamp(): return datetime.now(ZoneInfo('Europe/Prague')).strftime('%d. %m. %Y %H:%M')
+def optional_date(label, saved, key):
+    """Use a nullable calendar; keep old non-ISO values editable if necessary."""
+    raw = (saved or '').strip()
+    try:
+        initial = datetime.strptime(raw, '%Y-%m-%d').date() if raw else None
+    except ValueError:
+        st.caption('Dříve uložený termín má nestandardní formát. Opravte jej nebo pole vymažte.')
+        value = st.text_input(label + ' (RRRR-MM-DD)', raw, key=key+'-legacy').strip()
+        try:
+            return datetime.strptime(value, '%Y-%m-%d').date().isoformat() if value else ''
+        except ValueError:
+            return value
+    selected = st.date_input(label, value=initial, key=key+'-calendar', format='DD.MM.YYYY',
+                             min_value=min(date(1900, 1, 1), initial or today()),
+                             max_value=max(date(2100, 12, 31), initial or today()),
+                             help='Volitelný termín. Pole můžete nechat prázdné nebo vymazat.')
+    return selected.isoformat() if selected else ''
+
+def message_date(value):
+    try:
+        day = date.fromisoformat(value)
+        return f'{day.day}. {day.month}. {day.year}'
+    except ValueError:
+        return '[termín]'
 def make_row(rid, data):
     record, visible = record_fields(data)
     return dict(rid=rid, name=patient_name(data), record=record, visible=visible)
@@ -106,8 +133,7 @@ selected=st.session_state.get('selected')
 if selected not in rows:
     st.subheader('Přehled pacientů')
     summaries={rid:summarize(r['record'],today()) for rid,r in rows.items()}
-    a,b,c,d=st.columns(4)
-    a.metric('Pacienti v péči',len(rows));b.metric('Kompletní péče',sum(x['category']=='complete' for x in summaries.values()));c.metric('Čekají na vyšetření',sum(x['category']=='waiting' for x in summaries.values()));d.metric('Kontroly po termínu',sum(x['category']=='overdue' for x in summaries.values()))
+    st.markdown(metric_cards([len(rows),sum(x['category']=='complete' for x in summaries.values()),sum(x['category']=='waiting' for x in summaries.values()),sum(x['category']=='overdue' for x in summaries.values())]),unsafe_allow_html=True)
     q=st.text_input('Vyhledat pacienta',placeholder='Jméno pacienta')
     filt=st.radio('Zobrazit',['Všechny','Čekají na vyšetření','Po termínu','Kompletní'],horizontal=True)
     map_filter={'Čekají na vyšetření':'waiting','Po termínu':'overdue','Kompletní':'complete'}
@@ -117,18 +143,18 @@ if selected not in rows:
         with st.container(border=True):
             l,r=st.columns([5,2],vertical_alignment='center')
             with l:
-                st.markdown(f'<div class="cp-patient">{escape(row["name"])}</div><div class="cp-diagnosis">Komorové extrasystoly (PVC) · šablona</div><div class="cp-next" style="color:{x["color"]}">{escape(x["attention"])}</div>{timeline(x["state"],mini=True)}<div class="cp-diagnosis">{x["done"]}/{x["total"]} kroků</div>',unsafe_allow_html=True)
+                st.markdown(f'<div class="cp-patient">{escape(row["name"])}</div><div class="cp-diagnosis">Komorové extrasystoly (PVC)</div><div class="cp-next" style="color:{x["color"]}">{escape(x["attention"])}</div>{timeline(x["state"],mini=True)}<div class="cp-diagnosis">{x["done"]}/{x["total"]} kroků</div>',unsafe_allow_html=True)
             with r:
                 st.caption(x['label'])
-                if st.button('Detail pacienta →',key='open-'+rid): st.session_state.selected=rid;st.rerun()
-    st.caption('● Dokončeno · ◉ Naplánováno · ○ Nezahájeno · − Není indikováno')
+                if st.button('Detail pacienta →',key='open-'+rid,type='primary'): st.session_state.selected=rid;st.rerun()
+    st.markdown(legend(),unsafe_allow_html=True)
     st.stop()
 
 row=rows[selected]; record=row['record']; state,next_step,due,note=load_state(record);entry,report=load_entry(record);details=load_details(record)
 rev=f'{mode}-{selected}-{st.session_state.get("revision",0)}'
 if st.button('← Přehled pacientů'):
     st.session_state.pop('selected',None);st.rerun()
-st.subheader(row['name']);st.caption('Komorové extrasystoly (PVC) · šablona péče')
+st.subheader(row['name']);st.caption('Komorové extrasystoly (PVC)')
 overview=st.container(); updated={}; new_details={}; new_entry=entry;new_report=report
 for i,step in enumerate(STEPS):
     with st.expander(f'{i+1}. {LABELS[i]} · {state[step]}',expanded=i==0):
@@ -136,34 +162,52 @@ for i,step in enumerate(STEPS):
             new_entry=st.radio('Zdroj vstupních podkladů',ENTRY_TYPES,index=ENTRY_TYPES.index(entry),key=rev+'entry',horizontal=True)
             if new_entry==ENTRY_TYPES[1]:
                 uploaded=st.file_uploader('Nahrát Kardi AI PDF report',type=['pdf'],key=rev+'pdf')
-                st.caption('PDF zůstává v této relaci; do Medevio se uloží pouze název souboru.')
+                st.caption('Pouze fiktivní PDF do 10 MB. Přílohu lze uložit samostatným tlačítkem; uložení checklistu eviduje název.')
                 if uploaded is not None:
                     if uploaded.size<=10*1024*1024 and uploaded.getvalue().startswith(b'%PDF-'):
                         new_report=uploaded.name.replace('\n',' ').replace('\r',' ')[:200]
                         st.download_button('Stáhnout načtený report',uploaded.getvalue(),new_report,mime='application/pdf',key=rev+'pdfdownload')
+                        if live:
+                            import hashlib
+                            fingerprint=selected+':'+hashlib.sha256(uploaded.getvalue()).hexdigest()
+                            attached=st.session_state.setdefault('attached_pdfs',[])
+                            if fingerprint in attached: st.success('Příloha již byla uložena do Medevio v této relaci.')
+                            else:
+                                confirm=st.checkbox('Potvrzuji uložení fiktivní PDF přílohy do interního požadavku.',key=rev+'attach-confirm')
+                                if st.button('Uložit PDF jako přílohu do Medevio',disabled=not confirm,key=rev+'attach'):
+                                    try:
+                                        client.attach_pdf(selected,uploaded.getvalue(),'CardioPath – Kardi AI: '+new_report)
+                                        attached.append(fingerprint);st.success('Medevio přijalo PDF přílohu. Ověřte ji v sekci Přílohy.')
+                                    except APIError as e:st.error(str(e));st.info('Před opakováním zkontrolujte přílohy přímo v Medevio.')
                     else:st.error('Vyberte platné PDF do 10 MB.')
                 if new_report:st.caption('Evidovaný report: '+new_report)
                 if st.checkbox('Odebrat evidenci PDF',key=rev+'remove'):new_report=''
             else:new_report=''
         d0=details.get(step,{})
         updated[step]=st.selectbox('Stav',STATUSES,index=STATUSES.index(state[step]),key=f'{rev}s{i}')
-        dt=st.text_input('Termín (RRRR-MM-DD, volitelně)',value=d0.get('date',''),key=f'{rev}d{i}',placeholder='2027-01-15',max_chars=10)
+        dt=optional_date('Termín (volitelně)',d0.get('date',''),key=f'{rev}d{i}')
         n=st.text_input('Poznámka pro tým',value=d0.get('note',''),key=f'{rev}n{i}',max_chars=300)
         new_details[step]={'date':dt.strip(),'note':n.strip()}
         if i<5 and not (i==0 and new_entry==ENTRY_TYPES[1]):
             st.caption(ACTIONS[i]+' · termín se eviduje, rezervace se nevytváří automaticky.')
-            st.text_area('Návrh zprávy pacientovi (zkopírujte do Medevio)',value=MESSAGE[i].format(date=dt or '[termín]'),key=f'{rev}msg{i}',height=92)
+            try:
+                planned_valid=bool(dt.strip() and date.fromisoformat(dt.strip()))
+            except ValueError: planned_valid=False
+            def mark_planned(widget_key): st.session_state[widget_key]='Naplánováno'
+            st.button('Evidovat plánovaný termín',key=f'{rev}plan{i}',disabled=not planned_valid,on_click=mark_planned,args=(f'{rev}s{i}',))
+            st.text_area('Návrh zprávy pacientovi (zkopírujte do Medevio)',value=MESSAGE[i].format(date=message_date(dt)),key=f'{rev}msg{i}-{dt}',height=92)
         if live:
             st.link_button('Otevřít požadavek v Medevio',f'https://my.medevio.dev/{slug}/klinika/pacienti?pozadavek={selected}')
-with overview:
-    done,total=completion(updated); text,category,color=attention(updated,due,next_step,today())
-    a,b=st.columns(2);a.caption('Vyžaduje pozornost');a.markdown(f'<span style="color:{color};font-weight:600">{escape(text)}</span>',unsafe_allow_html=True);b.caption('Plánovaná kontrola');b.write(due or '—')
-    st.markdown(f'#### Kompletace péče · {done}/{total}');st.markdown(timeline(updated),unsafe_allow_html=True)
-    st.caption('Zelená = dokončeno · okrová = naplánováno · šedá = nezahájeno · − = není indikováno')
 st.markdown('#### Další plán péče')
 new_next=st.text_input('Další krok stanovený lékařem',next_step,key=rev+'next',max_chars=250)
-new_due=st.text_input('Termín další kontroly (RRRR-MM-DD)',due,key=rev+'due',max_chars=10)
+new_due=optional_date('Termín další kontroly (volitelně)',due,key=rev+'due')
 new_note=st.text_area('Souhrnná poznámka',note,key=rev+'note',max_chars=500)
+new_note=' '.join(new_note.splitlines()).strip()
+with overview:
+    done,total=completion(updated); actual_due=new_due.strip() or new_details[STEPS[4]]['date']; text,category,color=attention(updated,actual_due,new_next,today())
+    a,b=st.columns(2);a.caption('Vyžaduje pozornost');a.markdown(f'<span style="color:{color};font-weight:600">{escape(text)}</span>',unsafe_allow_html=True);b.caption('Plánovaná kontrola');b.write(actual_due or '—')
+    st.markdown(f'#### Kompletace péče · {done}/{total}');st.markdown(timeline(updated),unsafe_allow_html=True)
+    st.markdown(legend(),unsafe_allow_html=True)
 valid=True
 for value in [new_due]+[x['date'] for x in new_details.values()]:
     if value.strip():
@@ -187,3 +231,11 @@ if st.button('Uložit do Medevio' if live else 'Uložit ukázku',type='primary',
         else:rows[selected]={**row,'record':combined}
         st.session_state.revision=st.session_state.get('revision',0)+1;st.session_state.saved_message=True;st.rerun()
     except APIError as e:st.error(str(e));st.info('Po chybě zápisu načtěte záznam znovu, než zápis zopakujete.')
+
+if valid:
+    try:
+        pdf=summary_pdf(row['name'],updated,new_details,new_next,new_due,new_note,new_entry,new_report,stamp())
+        st.download_button('Stáhnout souhrn péče (PDF)',pdf,file_name='CardioPath-souhrn.pdf',mime='application/pdf',key=rev+'summary')
+        st.caption('PDF vychází z aktuálních hodnot formuláře, i pokud ještě nejsou uloženy.')
+    except (OSError,ValueError):
+        st.error('PDF nelze vytvořit. Zkontrolujte instalaci fontů DejaVu Sans.')
