@@ -83,7 +83,7 @@ def refresh(client, ids):
 st.title('CardioPath Dashboard')
 st.caption('Koordinace kardiologické péče, sledování kompletnosti vyšetření a plánování dalších kroků pacienta.')
 slug,key,password=(setting(k) for k in ('MEDEVIO_CLINIC_SLUG','MEDEVIO_API_KEY','APP_PASSWORD'))
-mode=st.radio('Zdroj dat',['Ukázková data','Medevio API'],horizontal=True)
+mode=st.radio('Zdroj dat',['Medevio API','Ukázková data'],index=0,horizontal=True)
 live=mode=='Medevio API'
 if st.session_state.get('last_mode')!=mode:
     st.session_state.pop('selected',None);st.session_state.last_mode=mode
