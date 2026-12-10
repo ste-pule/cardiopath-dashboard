@@ -8,6 +8,8 @@ from medevio import (Medevio, APIError, STEPS, STATUSES, ENTRY_TYPES, request_id
                      patient_name, load_state, load_entry, build_snapshot, completion)
 from workflow import load_details, add_details, attention, summarize, timeline, legend, metric_cards, LABELS, ACTIONS, MESSAGE
 from pdf_summary import summary_pdf
+from ecg_appendix import page_count, append_source_report
+import hashlib
 
 st.set_page_config(page_title='CardioPath Dashboard', page_icon='🫀', layout='wide')
 st.markdown('''<style>
@@ -156,6 +158,8 @@ if st.button('← Přehled pacientů'):
     st.session_state.pop('selected',None);st.rerun()
 st.subheader(row['name']);st.caption('Komorové extrasystoly (PVC)')
 overview=st.container(); updated={}; new_details={}; new_entry=entry;new_report=report
+source_pdf=None
+source_identity=(mode, selected)
 for i,step in enumerate(STEPS):
     with st.expander(f'{i+1}. {LABELS[i]} · {state[step]}',expanded=i==0):
         if i==0:
@@ -164,25 +168,43 @@ for i,step in enumerate(STEPS):
                 uploaded=st.file_uploader('Nahrát Kardi AI PDF report',type=['pdf'],key=rev+'pdf')
                 st.caption('Pouze fiktivní PDF do 10 MB. Přílohu lze uložit samostatným tlačítkem; uložení checklistu eviduje název.')
                 if uploaded is not None:
-                    if uploaded.size<=10*1024*1024 and uploaded.getvalue().startswith(b'%PDF-'):
+                    uploaded_bytes=uploaded.getvalue()
+                    try:
+                        page_count(uploaded_bytes)
+                    except ValueError as exc:
+                        st.error(str(exc))
+                        if st.session_state.get('ecg_source',(None,))[0]==source_identity:
+                            st.session_state.pop('ecg_source',None)
+                    else:
                         new_report=uploaded.name.replace('\n',' ').replace('\r',' ')[:200]
-                        st.download_button('Stáhnout načtený report',uploaded.getvalue(),new_report,mime='application/pdf',key=rev+'pdfdownload')
+                        st.session_state.ecg_source=(source_identity,new_report,uploaded_bytes)
                         if live:
-                            import hashlib
-                            fingerprint=selected+':'+hashlib.sha256(uploaded.getvalue()).hexdigest()
+                            fingerprint=selected+':'+hashlib.sha256(uploaded_bytes).hexdigest()
                             attached=st.session_state.setdefault('attached_pdfs',[])
                             if fingerprint in attached: st.success('Příloha již byla uložena do Medevio v této relaci.')
                             else:
                                 confirm=st.checkbox('Potvrzuji uložení fiktivní PDF přílohy do interního požadavku.',key=rev+'attach-confirm')
                                 if st.button('Uložit PDF jako přílohu do Medevio',disabled=not confirm,key=rev+'attach'):
                                     try:
-                                        client.attach_pdf(selected,uploaded.getvalue(),'CardioPath – Kardi AI: '+new_report)
+                                        client.attach_pdf(selected,uploaded_bytes,'CardioPath – Kardi AI: '+new_report)
                                         attached.append(fingerprint);st.success('Medevio přijalo PDF přílohu. Ověřte ji v sekci Přílohy.')
                                     except APIError as e:st.error(str(e));st.info('Před opakováním zkontrolujte přílohy přímo v Medevio.')
-                    else:st.error('Vyberte platné PDF do 10 MB.')
-                if new_report:st.caption('Evidovaný report: '+new_report)
-                if st.checkbox('Odebrat evidenci PDF',key=rev+'remove'):new_report=''
-            else:new_report=''
+                if new_report:st.caption('Kardi AI – evidovaný soubor: '+new_report)
+                if st.checkbox('Odebrat evidenci PDF',key=rev+'remove'):
+                    new_report=''
+                    if st.session_state.get('ecg_source', (None,))[0] == source_identity:
+                        st.session_state.pop('ecg_source',None)
+                cached=st.session_state.get('ecg_source')
+                if new_report and cached and cached[0]==source_identity and cached[1]==new_report:
+                    source_pdf=cached[2]
+                    st.success('Celý původní Kardi AI report bude připojen na konec souhrnu péče.')
+                    st.download_button('Stáhnout původní report',source_pdf,file_name=new_report,mime='application/pdf',key=rev+'source-preview')
+                elif new_report:
+                    st.caption('Soubor je evidován, ale není načten. Pro připojení k souhrnu jej znovu nahrajte. Příloha se automaticky nestahuje z Medevio.')
+            else:
+                new_report=''
+                if st.session_state.get('ecg_source',(None,))[0]==source_identity:
+                    st.session_state.pop('ecg_source',None)
         d0=details.get(step,{})
         updated[step]=st.selectbox('Stav',STATUSES,index=STATUSES.index(state[step]),key=f'{rev}s{i}')
         dt=optional_date('Termín (volitelně)',d0.get('date',''),key=f'{rev}d{i}')
@@ -195,12 +217,13 @@ for i,step in enumerate(STEPS):
             st.link_button('Otevřít požadavek v Medevio',f'https://my.medevio.dev/{slug}/klinika/pacienti?pozadavek={selected}')
 st.markdown('#### Další plán péče')
 new_next=st.text_input('Další krok stanovený lékařem',next_step,key=rev+'next',max_chars=250)
-new_due=optional_date('Termín další kontroly (pokud není uveden v kroku 5)',due,key=rev+'due')
+new_due=optional_date('Termín následné kontroly (volitelně)',due,key=rev+'due')
+st.caption('Samostatný termín dlouhodobého sledování po aktuálním vyšetření. Po absolvování jej aktualizujte nebo vymažte.')
 new_note=st.text_area('Souhrnná poznámka',note,key=rev+'note',max_chars=500)
 new_note=' '.join(new_note.splitlines()).strip()
 with overview:
-    done,total=completion(updated); actual_due=new_details[STEPS[4]]['date'] or new_due.strip(); text,category,color=attention(updated,new_due,new_next,today(),new_details)
-    a,b=st.columns(2);a.caption('Vyžaduje pozornost');a.markdown(f'<span style="color:{color};font-weight:600">{escape(text)}</span>',unsafe_allow_html=True);b.caption('Plánovaná kontrola');b.write(actual_due or '—')
+    done,total=completion(updated); text,category,color=attention(updated,new_due,new_next,today(),new_details)
+    a,b,c=st.columns(3);a.caption('Vyžaduje pozornost');a.markdown(f'<span style="color:{color};font-weight:600">{escape(text)}</span>',unsafe_allow_html=True);b.caption('Kontrolní vyšetření (krok 5)');b.write(message_date(new_details[STEPS[4]]['date']) if new_details[STEPS[4]]['date'] else '—');c.caption('Následná kontrola');c.write(message_date(new_due) if new_due else '—')
     st.markdown(f'#### Kompletace péče · {done}/{total}');st.markdown(timeline(updated),unsafe_allow_html=True)
     st.markdown(legend(),unsafe_allow_html=True)
 valid=True
@@ -230,7 +253,16 @@ if st.button('Uložit do Medevio' if live else 'Uložit ukázku',type='primary',
 if valid:
     try:
         pdf=summary_pdf(row['name'],updated,new_details,new_next,new_due,new_note,new_entry,new_report,stamp())
-        st.download_button('Stáhnout souhrn péče (PDF)',pdf,file_name='CardioPath-souhrn.pdf',mime='application/pdf',key=rev+'summary')
+        if source_pdf:
+            try:
+                pdf=append_source_report(pdf,source_pdf)
+                st.download_button('Stáhnout CardioPath Report včetně Kardi AI (PDF)',pdf,file_name='CardioPath-Report-Kardi-AI.pdf',mime='application/pdf',key=rev+'summary-combined')
+            except ValueError as exc:
+                st.warning('Kardi AI report se nepodařilo připojit: '+str(exc))
+                st.download_button('Stáhnout pouze souhrn péče (PDF)',pdf,file_name='CardioPath-Report.pdf',mime='application/pdf',key=rev+'summary-fallback')
+        else:
+            if new_report: st.caption('Export neobsahuje původní Kardi AI PDF. Nahrajte jej pro úplný souhrn.')
+            st.download_button('Stáhnout souhrn péče (PDF)',pdf,file_name='CardioPath-Report.pdf',mime='application/pdf',key=rev+'summary')
         st.caption('PDF vychází z aktuálních hodnot formuláře, i pokud ještě nejsou uloženy.')
     except (OSError,ValueError):
         st.error('PDF nelze vytvořit. Zkontrolujte instalaci fontů DejaVu Sans.')

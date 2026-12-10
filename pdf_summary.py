@@ -66,7 +66,7 @@ def summary_pdf(name, state, details, next_step, due, note, entry, report, stamp
         ('TOPPADDING', (0,0), (-1,-1), 7), ('BOTTOMPADDING', (0,0), (-1,-1), 7),
     ]))
     story.extend([table, Spacer(1, 16), p('Další plán péče', bold)])
-    for label, value in [('Další krok', next_step), ('Termín kontroly', display_date(due)), ('Poznámka týmu', note)]:
+    for label, value in [('Další krok', next_step), ('Termín následné kontroly', display_date(due)), ('Poznámka týmu', note)]:
         if value:
             story.append(p(f'{label}: {value}'))
     if not any((next_step, due, note)):

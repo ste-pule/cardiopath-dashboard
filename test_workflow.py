@@ -37,3 +37,31 @@ class WorkflowTests(unittest.TestCase):
         details={STEPS[1]:{'date':'2026-12-08'},STEPS[3]:{'date':'2026-12-01'}}
         text,category,_=attention(state,'','',today,details)
         self.assertEqual(category,'overdue');self.assertIn('Echokardiografie',text);self.assertIn('+1',text)
+
+    def test_generic_complete_label(self):
+        state=dict.fromkeys(STEPS,'Není indikováno');state[STEPS[0]]='Dokončeno'
+        record=build_snapshot(state,'Kontrolní vyšetření za rok.','','','now')
+        self.assertEqual(summarize(record,date(2026,12,10))['attention'],'Plán další péče stanoven')
+        self.assertEqual(load_state(record)[1],'Kontrolní vyšetření za rok.')
+    def test_generic_waiting_labels(self):
+        for i,step in enumerate(STEPS):
+            for status in ('Nezahájeno','Naplánováno'):
+                with self.subTest(step=step,status=status):
+                    state=dict.fromkeys(STEPS,'Dokončeno');state[step]=status
+                    self.assertEqual(attention(state,'','Individuální plán',date(2026,12,10))[0], 'Čeká na dokončení: '+LABELS[i])
+    def test_overdue_label_ignores_free_text(self):
+        state=dict.fromkeys(STEPS,'Dokončeno');state[STEPS[4]]='Naplánováno'
+        self.assertEqual(attention(state,'2026-12-01','Individuální plán',date(2026,12,10))[0], 'Následná kontrola po termínu – 1. 12. 2026')
+
+    def test_followup_independent_of_completed_control(self):
+        state=dict.fromkeys(STEPS,'Dokončeno'); today=date(2026,12,10)
+        details={STEPS[4]:{'date':'2026-12-01'}}
+        self.assertEqual(attention(state,'2026-12-08','',today,details)[0],'Následná kontrola po termínu – 8. 12. 2026')
+        self.assertEqual(attention(state,'2027-01-01','',today,details)[1],'complete')
+        self.assertEqual(attention(state,'','',today,details)[1],'complete')
+    def test_followup_roundtrip_and_legacy(self):
+        state=dict.fromkeys(STEPS,'Dokončeno')
+        record=build_snapshot(state,'','2027-01-01','','now')
+        self.assertIn('Termín následné kontroly',record)
+        self.assertEqual(load_state(record)[2],'2027-01-01')
+        self.assertEqual(load_state(record.replace('Termín následné kontroly','Termín kontroly'))[2],'2027-01-01')

@@ -24,33 +24,39 @@ def load_details(record):
     return out
 
 def overdue_steps(state, due, details, today):
-    """Use each step's date; the overall follow-up date is a fallback for step 5."""
+    """Check unfinished stages and the independent long-term follow-up date."""
     missed = []
     for i, step in enumerate(STEPS):
         if state[step] in ('Dokončeno', 'Není indikováno'):
             continue
-        raw = (details.get(step, {}).get('date', '') or (due if i == 4 else '') or '').strip()
+        raw = (details.get(step, {}).get('date', '') or '').strip()
         try:
             planned = date.fromisoformat(raw)
         except ValueError:
             continue
         if planned < today:
             missed.append((planned, i))
+    try:
+        followup = date.fromisoformat((due or "").strip())
+        if followup < today:
+            missed.append((followup, len(STEPS)))
+    except ValueError:
+        pass
     return sorted(missed)
 
 def attention(state, due, next_step, today, details=None):
     missed = overdue_steps(state, due, details or {}, today)
     if missed:
         day, i = missed[0]
-        label = 'Kontrola' if i == 4 else LABELS[i]
+        label = LABELS[i] if i < len(LABELS) else "Následná kontrola"
         extra = f' (+{len(missed)-1} další)' if len(missed) > 1 else ''
         return f'{label} po termínu – {day.day}. {day.month}. {day.year}{extra}', 'overdue', '#AF6262'
     done,total=completion(state)
-    if done==total:return next_step or 'Plán další péče stanoven','complete','#548572'
-    if next_step:return next_step,'waiting','#97713B'
+    # Use standardized workflow labels, never free-text clinical plans, in the dashboard.
+    if done==total:return 'Plán další péče stanoven','complete','#548572'
     for s,label in zip(STEPS,LABELS):
-        if state[s]=='Naplánováno':return 'Čeká na dokončení: '+label,'waiting','#97713B'
-        if state[s]=='Nezahájeno':return 'Chybí: '+label,'waiting','#97713B'
+        if state[s] in ('Naplánováno','Nezahájeno'):
+            return 'Čeká na dokončení: '+label,'waiting','#97713B'
     return 'Zkontrolovat další postup','waiting','#97713B'
 def summarize(record,today):
     state,nxt,due,note=load_state(record)

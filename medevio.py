@@ -127,7 +127,7 @@ def load_state(record):
         if match and match.group(1).strip() in STATUSES:
             state[step] = match.group(1).strip()
     for label in ('Další krok', 'Termín kontroly', 'Poznámka týmu'):
-        match = re.search(re.escape(label) + r':[ \t]*([^\n]+)', section)
+        match = re.search(r'^(?:Termín následné kontroly|Termín kontroly):[ \t]*([^\n]+)', section, re.M) if label == 'Termín kontroly' else re.search(re.escape(label) + r':[ \t]*([^\n]+)', section)
         value = match.group(1).strip() if match else ''
         if value == '—': value = ''
         if label == 'Další krok': next_step = value
@@ -154,7 +154,7 @@ def build_snapshot(state, next_step, due, note, timestamp, entry_type=ENTRY_TYPE
             + line('Typ vstupu', entry_type)
             + line('Název PDF (pouze evidence)', report_name)
             + ''.join(line(step, state[step]) for step in STEPS)
-            + line('Další krok', next_step) + line('Termín kontroly', due)
+            + line('Další krok', next_step) + line('Termín následné kontroly', due)
             + line('Poznámka týmu', note) + '<p>' + END + '</p>')
 
 
