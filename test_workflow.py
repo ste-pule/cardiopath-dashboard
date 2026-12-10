@@ -65,3 +65,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('Termín následné kontroly',record)
         self.assertEqual(load_state(record)[2],'2027-01-01')
         self.assertEqual(load_state(record.replace('Termín následné kontroly','Termín kontroly'))[2],'2027-01-01')
+
+    def test_pending_appointments(self):
+        state=dict.fromkeys(STEPS,'Nezahájeno')
+        state[STEPS[0]]='Dokončeno'; state[STEPS[1]]='Naplánováno'; state[STEPS[2]]='Naplánováno'; state[STEPS[3]]='Není indikováno'
+        details={s:{'date':'','note':''} for s in STEPS}
+        details[STEPS[0]]['date']='2026-12-01'; details[STEPS[1]]['date']='2026-12-08'; details[STEPS[3]]['date']='2026-12-02'; details[STEPS[4]]['date']='2027-01-15'
+        rec=add_details(build_snapshot(state,'','2027-12-01','','now'),details)
+        items=summarize(rec,date(2026,12,10))['appointments']
+        self.assertEqual([x['label'] for x in items],['Holter / EKG','Kontrolní vyšetření','Následná kontrola','Krevní testy'])
+        self.assertTrue(items[0]['overdue']); self.assertFalse(items[1]['overdue'])
+        self.assertEqual(items[1]['date'],'15. 1. 2027'); self.assertEqual(items[-1]['date'],'Termín zatím neurčen')
+
+    def test_pending_followup_after_complete(self):
+        state=dict.fromkeys(STEPS,'Dokončeno')
+        items=pending_appointments(state,'2027-01-01',{},date(2026,12,10))
+        self.assertEqual(len(items),1); self.assertEqual(items[0]['label'],'Následná kontrola')

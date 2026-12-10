@@ -23,7 +23,7 @@ st.markdown('''<style>
 .cp-diagnosis{font-size:12px;color:#73788b;margin-bottom:8px;}
 .cp-next{font-size:14px;font-weight:550;margin-bottom:6px;}
 .cp-track{max-width:690px;margin:8px 0 12px;}.cp-mini{max-width:200px;margin:4px 0;}
-.cp-track svg,.cp-mini svg{display:block;width:100%;height:auto;}
+.cp-appointments{margin:8px 0 10px;font-size:13px;color:#53586c;display:grid;gap:4px}.cp-appointment{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.cp-appointment-date{font-weight:550;font-variant-numeric:tabular-nums}.cp-appointment.late{color:#AF6262}.cp-track svg,.cp-mini svg{display:block;width:100%;height:auto;}
 .cp-legend{display:flex;gap:15px;flex-wrap:wrap;font-size:12px;color:#73788b;margin:10px 0 18px;}.cp-legend span{display:inline-flex;align-items:center;gap:5px}.cp-legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
 .cp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:6px 0 18px}.cp-kpi{border:1px solid #dfe3ec;border-radius:10px;padding:14px;background:white}.cp-kpi>div{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#53586c;font-size:13px}.cp-kpi svg{width:22px;height:22px;color:var(--accent);flex-shrink:0}.cp-kpi strong{display:block;color:var(--accent);font-size:30px;font-weight:600;margin-top:8px}.cp-patient{font-size:17px}.cp-diagnosis{font-size:13px}.stRadio label[data-baseweb="radio"]:has(input:checked)>div:first-child{background-color:#424eac;border-color:#424eac}.stCheckbox label[data-baseweb="checkbox"]:has(input:checked)>div:first-child{background-color:#424eac;border-color:#424eac}
 @media(max-width:700px){.cp-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}}
@@ -145,7 +145,14 @@ if selected not in rows:
         with st.container(border=True):
             l,r=st.columns([5,2],vertical_alignment='center')
             with l:
-                st.markdown(f'<div class="cp-patient">{escape(row["name"])}</div><div class="cp-diagnosis">Komorové extrasystoly (PVC)</div><div class="cp-next" style="color:{x["color"]}">{escape(x["attention"])}</div>{timeline(x["state"],mini=True)}<div class="cp-diagnosis">{x["done"]}/{x["total"]} kroků</div>',unsafe_allow_html=True)
+                appointment_html = ''
+                if x['appointments']:
+                    parts=[]
+                    for appointment in x['appointments']:
+                        late=appointment['overdue']
+                        parts.append(f'<div class="cp-appointment{" late" if late else ""}"><span>{escape(appointment["label"])}</span><span class="cp-appointment-date">{escape(appointment["date"])}{" · Po termínu" if late else ""}</span></div>')
+                    appointment_html='<div class="cp-appointments">'+''.join(parts)+'</div>'
+                st.markdown(f'<div class="cp-patient">{escape(row["name"])}</div><div class="cp-diagnosis">Komorové extrasystoly (PVC)</div><div class="cp-next" style="color:{x["color"]}">{escape(x["attention"])}</div>{appointment_html}{timeline(x["state"],mini=True)}<div class="cp-diagnosis">{x["done"]}/{x["total"]} kroků</div>',unsafe_allow_html=True)
             with r:
                 st.caption(x['label'])
                 if st.button('Detail pacienta →',key='open-'+rid,type='primary'): st.session_state.selected=rid;st.rerun()

@@ -58,10 +58,30 @@ def attention(state, due, next_step, today, details=None):
         if state[s] in ('Naplánováno','Nezahájeno'):
             return 'Čeká na dokončení: '+label,'waiting','#97713B'
     return 'Zkontrolovat další postup','waiting','#97713B'
+def pending_appointments(state, due, details, today):
+    """List saved dates for unfinished stages and independent follow-up."""
+    entries=[]
+    for i, step in enumerate(STEPS):
+        if state[step] in ('Dokončeno','Není indikováno'):
+            continue
+        raw=(details.get(step,{}).get('date','') or '').strip()
+        if raw or state[step]=='Naplánováno':
+            entries.append((LABELS[i],raw,i))
+    if (due or '').strip():
+        entries.append(('Následná kontrola',due.strip(),len(STEPS)))
+    out=[]
+    for label, raw, index in entries:
+        try: day=date.fromisoformat(raw)
+        except ValueError: day=None
+        display=f'{day.day}. {day.month}. {day.year}' if day else ('Neplatný termín' if raw else 'Termín zatím neurčen')
+        out.append(dict(label=label, date=display, overdue=bool(day and day<today), sort_date=day or date.max, index=index))
+    return sorted(out,key=lambda item:(item['sort_date'],item['index']))
+
 def summarize(record,today):
     state,nxt,due,note=load_state(record)
-    text,cat,color=attention(state,due,nxt,today,load_details(record));done,total=completion(state)
-    return dict(state=state,attention=text,category=cat,color=color,done=done,total=total,label={'waiting':'Čeká na vyšetření','overdue':'Po termínu','complete':'Kompletní'}[cat])
+    details=load_details(record)
+    text,cat,color=attention(state,due,nxt,today,details);done,total=completion(state)
+    return dict(state=state,attention=text,category=cat,color=color,done=done,total=total,appointments=pending_appointments(state,due,details,today),label={'waiting':'Čeká na vyšetření','overdue':'Po termínu','complete':'Kompletní'}[cat])
 def timeline(state,mini=False):
     statuses=[state[s] for s in STEPS];r=7 if mini else 15;start=11 if mini else 30;step=24.6 if mini else 60;y=11 if mini else 23;w=145 if mini else 360;h=23 if mini else 74
     parts=[f'<div class="cp-{ "mini" if mini else "track" }"><svg viewBox="0 0 {w} {h}" role="img" aria-label="{escape(", ".join(s+": "+state[s] for s in STEPS),quote=True)}">']
